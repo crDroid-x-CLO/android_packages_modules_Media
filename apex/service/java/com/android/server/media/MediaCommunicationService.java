@@ -43,6 +43,7 @@ import android.os.Process;
 import android.os.RemoteException;
 import android.os.UserHandle;
 import android.os.UserManager;
+import android.util.EventLog;
 import android.util.Log;
 import android.util.SparseArray;
 import android.util.SparseIntArray;
@@ -320,6 +321,15 @@ public class MediaCommunicationService extends SystemService {
             final long token = Binder.clearCallingIdentity();
 
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN
+                        && Process.isPrivateComputeCoreUid(uid)) {
+                    EventLog.writeEvent(
+                            0x534e4554,
+                            "514738597",
+                            uid,
+                            "PCC media session 2 publication attempt");
+                    throw new SecurityException("PCC processes may not publish a MediaSession2");
+                }
                 if (DEBUG) {
                     Log.d(TAG, "Session2 is created " + sessionToken);
                 }
@@ -392,6 +402,10 @@ public class MediaCommunicationService extends SystemService {
             try {
                 // Check that they can make calls on behalf of the user and get the final user id
                 int resolvedUserId = handleIncomingUser(pid, uid, userId, null);
+                if (!hasMediaControlPermission(pid, uid)
+                        && !hasEnabledNotificationListener(resolvedUserId, uid)) {
+                    throw new SecurityException("Caller must be a trusted media controller or NLS");
+                }
                 ArrayList<Session2Token> result;
                 synchronized (mLock) {
                     result = getSession2TokensLocked(resolvedUserId);
@@ -484,6 +498,19 @@ public class MediaCommunicationService extends SystemService {
             if (DEBUG) {
                 Log.d(TAG, controllerPackageName + " (uid=" + controllerUid
                         + ") doesn't have an enabled notification listener");
+            }
+            return false;
+        }
+
+        private boolean hasEnabledNotificationListener(int callingUserId, int controllerUid) {
+            String[] packages = mContext.getPackageManager().getPackagesForUid(controllerUid);
+            if (packages == null) {
+                return false;
+            }
+            for (String packageName : packages) {
+                if (hasEnabledNotificationListener(callingUserId, packageName, controllerUid)) {
+                    return true;
+                }
             }
             return false;
         }
